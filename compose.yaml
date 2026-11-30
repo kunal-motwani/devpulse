@@ -1,0 +1,38 @@
+services:
+  database:
+    image: postgres:16-alpine
+    container_name: devpulse-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: devpulse
+      POSTGRES_USER: devpulse
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-devpulse_secure_pass_2026}
+    volumes:
+      - devpulse-pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U devpulse -d devpulse"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    container_name: devpulse-app
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-default}
+      DATABASE_URL: jdbc:postgresql://database:5432/devpulse
+      DATABASE_USER: devpulse
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-devpulse_secure_pass_2026}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+    depends_on:
+      database:
+        condition: service_healthy
+
+volumes:
+  devpulse-pgdata:

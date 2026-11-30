@@ -1,0 +1,14 @@
+target/
+desktop/target/
+.env
+*.log
+.idea/
+.vscode/
+*.iml
+build/
+data/
+lib/*.jar
+tools/
+*.class
+.DS_Store
+Thumbs.db

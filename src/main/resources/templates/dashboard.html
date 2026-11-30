@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DevPulse · Developer Work Prioritization Engine</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220%22%20width=%2232%22%20height=%2232%22><text y=%2226%22 font-size=%2226%22>◈</text></svg>">
+</head>
+<body class="dark-theme">
+<a class="skip-link" href="#main-content">Skip to content</a>
+
+<div class="app-layout">
+  <!-- SIDEBAR -->
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      <a class="brand" href="/">
+        <span class="brand-icon">◈</span>
+        <span class="brand-name">DevPulse</span>
+      </a>
+      <span class="version-tag">Java 21</span>
+    </div>
+
+    <!-- User / Connection Status in Sidebar -->
+    <div class="user-profile-card" th:classappend="${userSession.isDemo() ? 'demo-profile' : 'connected-profile'}">
+      <div class="avatar-ring" th:if="${!userSession.avatarUrl.isEmpty()}">
+        <img th:src="${userSession.avatarUrl}" alt="Avatar" class="user-avatar">
+      </div>
+      <div class="avatar-fallback" th:if="${userSession.avatarUrl.isEmpty()}">
+        <span th:text="${#strings.substring(userSession.displayName, 0, 1)}">D</span>
+      </div>
+      <div class="user-details">
+        <strong class="user-name" th:text="${userSession.displayName}">Demo Developer</strong>
+        <span class="user-login" th:text="${userSession.isDemo() ? 'Sample Workspace' : '@' + userSession.username}">@demo</span>
+        <span class="connection-badge" th:text="${userSession.authType}">Sample Data</span>
+      </div>
+      <form th:if="${!userSession.isDemo()}" th:action="@{/disconnect}" method="post" class="disconnect-form">
+        <button type="submit" class="button-ghost button-xs" title="Disconnect GitHub account">Disconnect</button>
+      </form>
+    </div>
+
+    <!-- Navigation Links -->
+    <nav class="sidebar-nav" aria-label="Main Navigation">
+      <a th:href="@{/(tab='queue')}" th:classappend="${currentTab == 'queue' ? 'active' : ''}">
+        <span class="nav-icon">⚡</span>
+        <span class="nav-label">Priority Queue</span>
+        <span class="nav-badge" th:text="${activeCount}">0</span>
+      </a>
+      <a th:href="@{/(tab='repos')}" th:classappend="${currentTab == 'repos' ? 'active' : ''}">
+        <span class="nav-icon">📦</span>
+        <span class="nav-label">Repositories</span>
+        <span class="nav-badge" th:text="${userRepos.size()}">0</span>
+      </a>
+      <a th:href="@{/(tab='insights')}" th:classappend="${currentTab == 'insights' ? 'active' : ''}">
+        <span class="nav-icon">📊</span>
+        <span class="nav-label">Insights & Engine</span>
+      </a>
+      <a th:href="@{/(tab='archive')}" th:classappend="${currentTab == 'archive' ? 'active' : ''}">
+        <span class="nav-icon">✓</span>
+        <span class="nav-label">Handled & Snoozed</span>
+        <span class="nav-badge muted" th:text="${handledCount}">0</span>
+      </a>
+      <a href="/api/recommendations" target="_blank" class="nav-secondary">
+        <span class="nav-icon">↓</span>
+        <span class="nav-label">Export JSON API</span>
+      </a>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="engine-badge">
+        <span class="pulse-dot"></span>
+        <span>Engine: Weighted v1 · 100% Java</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- MAIN VIEW -->
+  <main id="main-content" class="content-area">
+
+    <!-- TOPBAR -->
+    <header class="topbar">
+      <div class="breadcrumbs">
+        <span>Workspace</span>
+        <span class="sep">/</span>
+        <strong th:if="${currentTab == 'queue'}">Active Priority Queue</strong>
+        <strong th:if="${currentTab == 'repos'}">Connected Repositories</strong>
+        <strong th:if="${currentTab == 'insights'}">Scoring Insights & Mapping</strong>
+        <strong th:if="${currentTab == 'archive'}">Handled & Snoozed Archive</strong>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="status-indicator" th:if="${userSession.isDemo()}">
+          <span class="status-dot demo"></span>
+          <span>Demo Mode</span>
+        </div>
+        <div class="status-indicator" th:if="${!userSession.isDemo()}">
+          <span class="status-dot active"></span>
+          <span>GitHub Live Sync</span>
+        </div>
+        <a class="button button-sm button-secondary" href="/api/recommendations?download=true">Download Export</a>
+      </div>
+    </header>
+
+    <!-- ALERTS / NOTICES -->
+    <div class="toast-container" th:if="${notice != null or error != null}">
+      <div class="toast notice" th:if="${notice}" role="status">
+        <span class="toast-icon">ℹ</span>
+        <span th:text="${notice}"></span>
+      </div>
+      <div class="toast error" th:if="${error}" role="alert">
+        <span class="toast-icon">⚠</span>
+        <span th:text="${error}"></span>
+      </div>
+    </div>
+
+    <!-- ============================================== -->
+    <!-- TAB 1: PRIORITY QUEUE                          -->
+    <!-- ============================================== -->
+    <div th:if="${currentTab == 'queue' or currentTab == null}">
+
+      <!-- QUICK PUBLIC REPO SYNC BAR (No Token Required) -->
+      <section class="quick-sync-banner">
+        <div class="quick-sync-header">
+          <div class="quick-sync-title-box">
+            <span class="quick-sync-icon">⚡</span>
+            <div>
+              <h3>Connect Any Public GitHub Repository</h3>
+              <p>Zero configuration required · Live pull requests, issues & GitHub Actions CI status scored instantly</p>
+            </div>
+          </div>
+          <span class="sync-tag">Instant • No Account Needed</span>
+        </div>
+        <form class="quick-sync-form" th:action="@{/sync}" method="post">
+          <div class="input-with-button">
+            <span class="input-prefix">github.com/</span>
+            <input type="text" name="name" placeholder="owner/repo or paste full URL (e.g. facebook/react, spring-projects/spring-boot)" required autocomplete="off">
+            <button type="submit" class="button button-primary">⚡ Sync Live Repo</button>
+          </div>
+        </form>
+        <div class="quick-sync-pills">
+          <span class="pills-label">Quick samples:</span>
+          <form th:action="@{/sync}" method="post" style="display:inline;">
+            <input type="hidden" name="name" value="facebook/react">
+            <button type="submit" class="sample-pill">facebook/react</button>
+          </form>
+          <form th:action="@{/sync}" method="post" style="display:inline;">
+            <input type="hidden" name="name" value="spring-projects/spring-boot">
+            <button type="submit" class="sample-pill">spring-projects/spring-boot</button>
+          </form>
+          <form th:action="@{/sync}" method="post" style="display:inline;">
+            <input type="hidden" name="name" value="octocat/Hello-World">
+            <button type="submit" class="sample-pill">octocat/Hello-World</button>
+          </form>
+          <form th:if="${!userRepos.isEmpty()}" th:action="@{/reset-demo}" method="post" style="display:inline; margin-left:auto;">
+            <button type="submit" class="sample-pill sample-pill-reset" title="Restore sample mock developer data">↺ Reset Workspace</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- CONNECT GITHUB PAT (For Private Repos & 5000 req/hr rate limit) -->
+      <section class="connect-banner" th:if="${userSession.isDemo()}">
+        <details class="pat-details">
+          <summary class="pat-summary">
+            <div class="connect-info">
+              <div class="connect-icon-box">🔑</div>
+              <div>
+                <h3>Connect Private Repositories or Personal Token</h3>
+                <p>Optional: Connect a GitHub Personal Access Token or sign in via OAuth to sync private repos and unlock 5,000 API requests/hour.</p>
+              </div>
+            </div>
+            <span class="toggle-arrow">▾</span>
+          </summary>
+          <div class="pat-body">
+            <form class="connect-form" th:action="@{/connect-token}" method="post">
+              <input type="password" name="token" placeholder="Paste GitHub Token (ghp_... or github_pat_...)" required autocomplete="off">
+              <button type="submit" class="button button-secondary">Connect Token</button>
+            </form>
+            <div class="connect-links" th:if="${oauthEnabled}">
+              <span>or</span>
+              <a class="button button-secondary button-sm" href="/oauth2/authorization/github">Sign in with GitHub OAuth</a>
+            </div>
+            <p class="pat-help-text">Need a token? <a href="https://github.com/settings/tokens" target="_blank" rel="noopener">Generate a Personal Access Token on GitHub</a> with <code>repo</code> and <code>workflow</code> read permissions.</p>
+          </div>
+        </details>
+      </section>
+
+      <!-- KPI METRIC STRIP -->
+      <section class="metrics-grid">
+        <div class="metric-card score-gauge-card">
+          <div class="metric-header">
+            <span>Average Queue Urgency</span>
+            <span class="metric-chip">Max 100</span>
+          </div>
+          <div class="metric-score-display">
+            <strong class="gauge-number" th:text="${averageScore}">0</strong>
+            <span class="gauge-denom">/ 100</span>
+          </div>
+          <div class="gauge-bar-bg">
+            <div class="gauge-bar-fill" th:style="${'width: ' + averageScore + '%'}"></div>
+          </div>
+        </div>
+
+        <div class="metric-card">
+          <div class="metric-header">
+            <span>Active Tasks</span>
+            <span class="badge-neutral" th:text="${activeCount}">0</span>
+          </div>
+          <strong class="metric-value" th:text="${activeCount}">0</strong>
+          <span class="metric-sub">Items awaiting action</span>
+        </div>
+
+        <div class="metric-card high-priority">
+          <div class="metric-header">
+            <span>High Priority (≥60)</span>
+            <span class="badge-danger" th:text="${highCount}">0</span>
+          </div>
+          <strong class="metric-value text-danger" th:text="${highCount}">0</strong>
+          <span class="metric-sub">Immediate attention needed</span>
+        </div>
+
+        <div class="metric-card ci-fail">
+          <div class="metric-header">
+            <span>Failing CI Runs</span>
+            <span class="badge-warning" th:text="${ciFailCount}">0</span>
+          </div>
+          <strong class="metric-value text-warning" th:text="${ciFailCount}">0</strong>
+          <span class="metric-sub">Broken build pipelines</span>
+        </div>
+
+        <div class="metric-card reviews">
+          <div class="metric-header">
+            <span>Review Requests</span>
+            <span class="badge-purple" th:text="${reviewCount}">0</span>
+          </div>
+          <strong class="metric-value text-purple" th:text="${reviewCount}">0</strong>
+          <span class="metric-sub">Unblocking teammates</span>
+        </div>
+      </section>
+
+      <!-- FILTER & TOOLBAR -->
+      <section class="filter-toolbar">
+        <form class="search-box" method="get" th:action="@{/}">
+          <input type="hidden" name="tab" value="queue">
+          <input type="hidden" name="repo" th:value="${selectedRepo}">
+          <input type="hidden" name="type" th:value="${selectedType}">
+          <input type="hidden" name="priority" th:value="${selectedPriority}">
+          <span class="search-icon">🔍</span>
+          <input type="search" name="query" th:value="${query}" placeholder="Search tasks, pull requests, issues, or repositories…">
+          <button type="submit" class="button button-sm button-ghost">Search</button>
+          <a class="button button-sm button-ghost" th:if="${!#strings.isEmpty(query)}" th:href="@{/(tab='queue', repo=${selectedRepo}, type=${selectedType}, priority=${selectedPriority})}">Clear</a>
+        </form>
+
+        <div class="filter-chips">
+          <!-- Quick Filter: Priority -->
+          <a class="chip" th:classappend="${selectedPriority == '' ? 'active' : ''}"
+             th:href="@{/(tab='queue', query=${query}, repo=${selectedRepo}, type=${selectedType}, priority='')}">All Priorities</a>
+          <a class="chip chip-high" th:classappend="${selectedPriority == 'High' ? 'active' : ''}"
+             th:href="@{/(tab='queue', query=${query}, repo=${selectedRepo}, type=${selectedType}, priority='High')}">🔥 High</a>
+          <a class="chip chip-medium" th:classappend="${selectedPriority == 'Medium' ? 'active' : ''}"
+             th:href="@{/(tab='queue', query=${query}, repo=${selectedRepo}, type=${selectedType}, priority='Medium')}">Medium</a>
+          <a class="chip chip-low" th:classappend="${selectedPriority == 'Low' ? 'active' : ''}"
+             th:href="@{/(tab='queue', query=${query}, repo=${selectedRepo}, type=${selectedType}, priority='Low')}">Low</a>
+        </div>
+
+        <!-- Repository Dropdown Filter -->
+        <div class="repo-filter-wrapper" th:if="${!userRepos.isEmpty()}">
+          <form method="get" th:action="@{/}">
+            <input type="hidden" name="tab" value="queue">
+            <input type="hidden" name="query" th:value="${query}">
+            <input type="hidden" name="priority" th:value="${selectedPriority}">
+            <select name="repo" onchange="this.form.submit()" class="select-dropdown">
+              <option value="" th:selected="${selectedRepo == ''}">All Repositories</option>
+              <option th:each="r : ${userRepos}" th:value="${r}" th:text="${r}" th:selected="${selectedRepo == r}"></option>
+            </select>
+          </form>
+        </div>
+      </section>
+
+      <!-- TASK QUEUE LIST -->
+      <section class="task-queue" aria-label="Priority Queue">
+        <div class="empty-state" th:if="${recommendations.isEmpty()}">
+          <div class="empty-icon">✓</div>
+          <h3>Your Priority Queue is Clear!</h3>
+          <p>No open tasks match your current filters. Sync a repository or reset your search filters to explore more work.</p>
+          <a class="button button-primary button-sm" th:href="@{/(tab='repos')}">Browse Repositories</a>
+        </div>
+
+        <article class="task-card" th:each="item : ${recommendations}">
+          <div class="task-card-inner">
+            <!-- Left priority indicator strip -->
+            <div class="priority-strip" th:classappend="${'strip-' + #strings.toLowerCase(item.priority)}"></div>
+
+            <div class="task-main">
+              <!-- Meta line -->
+              <div class="task-meta">
+                <span class="repo-pill" th:text="${item.activity.repository}">owner/repo</span>
+                <span class="meta-dot">·</span>
+                <span class="date-text" th:text="${#strings.substring(item.activity.createdAt.toString(), 0, 10)}">2026-11-20</span>
+                <span th:if="${item.activity.recentCommits > 0}" class="commits-pill" th:text="${item.activity.recentCommits + ' recent commits'}"></span>
+              </div>
+
+              <!-- Title -->
+              <h3 class="task-title">
+                <a th:if="${!item.activity.url.isEmpty()}" th:href="${item.activity.url}" target="_blank" rel="noopener noreferrer" th:text="${item.activity.title}">Task Title</a>
+                <span th:if="${item.activity.url.isEmpty()}" th:text="${item.activity.title}">Task Title</span>
+              </h3>
+
+              <!-- Signal Chips -->
+              <div class="signal-chips">
+                <span class="chip-type" th:text="${item.activity.kind}">Issue</span>
+                <span class="chip-signal ci" th:if="${item.activity.failed}">⚡ Failing CI (+30)</span>
+                <span class="chip-signal review" th:if="${item.activity.reviewRequested}">👥 Review Requested (+15)</span>
+                <span class="chip-signal critical" th:if="${item.activity.critical}">🚨 Critical Severity (+10)</span>
+              </div>
+
+              <!-- Stacked Factor Progress Bar -->
+              <div class="factor-stack-bar" role="img" th:aria-label="${'Score ' + item.score + ' of 100'}">
+                <span th:each="factor : ${item.factors}"
+                      th:if="${factor.points > 0}"
+                      th:class="${'stack-slice slice-' + (factor.factor == 'CI failure' ? 'ci' : (factor.factor == 'Task age' ? 'age' : (factor.factor == 'Review requested' ? 'review' : (factor.factor == 'Repository activity' ? 'activity' : 'severity'))))}"
+                      th:style="${'width: ' + factor.points + '%'}"
+                      th:title="${factor.factor + ': +' + factor.points + ' / ' + factor.maximum}"></span>
+              </div>
+
+              <!-- Expandable Factor Reasoning -->
+              <details class="factors-accordion">
+                <summary>Why this recommendation? (<span th:text="${item.score + ' / 100 pts'}"></span>)</summary>
+                <div class="factor-breakdown-list">
+                  <div class="factor-item" th:each="factor : ${item.factors}">
+                    <div class="factor-header">
+                      <span class="factor-name" th:text="${factor.factor}">CI failure</span>
+                      <strong class="factor-pts" th:classappend="${factor.points > 0 ? 'text-highlight' : 'text-muted'}" th:text="${'+' + factor.points + ' / ' + factor.maximum}">+30 / 30</strong>
+                    </div>
+                    <div class="factor-progress-bg">
+                      <div class="factor-progress-fill" th:style="${'width: ' + ((factor.points * 100) / factor.maximum) + '%'}"></div>
+                    </div>
+                    <p class="factor-reason" th:text="${factor.reason}">Explanation</p>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <!-- Score Cluster & Action Buttons -->
+            <div class="task-sidebar">
+              <div class="score-box" th:classappend="${'score-' + #strings.toLowerCase(item.priority)}">
+                <strong class="score-val" th:text="${item.score}">82</strong>
+                <span class="priority-label" th:text="${item.priority}">HIGH</span>
+              </div>
+
+              <div class="action-buttons">
+                <form th:action="@{/task/action}" method="post">
+                  <input type="hidden" name="id" th:value="${item.activity.id}">
+                  <input type="hidden" name="action" value="done">
+                  <button type="submit" class="button-action done" title="Mark as handled / complete">✓ Done</button>
+                </form>
+                <form th:action="@{/task/action}" method="post">
+                  <input type="hidden" name="id" th:value="${item.activity.id}">
+                  <input type="hidden" name="action" value="snooze">
+                  <button type="submit" class="button-action snooze" title="Snooze task for 24 hours">⏱ Snooze</button>
+                </form>
+                <a th:if="${!item.activity.url.isEmpty()}" th:href="${item.activity.url}" target="_blank" rel="noopener noreferrer" class="button-action external" title="Open on GitHub">↗ GitHub</a>
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+    </div>
+
+    <!-- ============================================== -->
+    <!-- TAB 2: REPOSITORIES HUB                        -->
+    <!-- ============================================== -->
+    <div th:if="${currentTab == 'repos'}">
+      <section class="section-card">
+        <div class="section-card-header">
+          <div>
+            <h2>Synchronize Repositories</h2>
+            <p>Connect and pull live issues, pull requests, and CI workflow runs into your priority workspace.</p>
+          </div>
+        </div>
+
+        <!-- Manual Add Form -->
+        <form th:action="@{/sync}" method="post" class="sync-bar">
+          <label for="repo-input">Repository full name or URL</label>
+          <input id="repo-input" name="name" placeholder="e.g. facebook/react, spring-projects/spring-boot, or https://github.com/..." required autocomplete="off">
+          <button type="submit" class="button button-primary">Sync Repository</button>
+        </form>
+
+        <!-- Active Repositories in Workspace -->
+        <h3 class="subsection-title">Synced Repositories in Workspace</h3>
+        <div class="empty-state" th:if="${userRepos.isEmpty()}">
+          <p>No repositories in current workspace yet. Enter a repository name above or connect GitHub to view your repositories.</p>
+        </div>
+
+        <div class="repo-grid" th:if="${!userRepos.isEmpty()}">
+          <div class="repo-card" th:each="r : ${userRepos}">
+            <div class="repo-card-top">
+              <span class="repo-folder-icon">📂</span>
+              <strong class="repo-full-name" th:text="${r}">owner/repo</strong>
+            </div>
+            <div class="repo-card-actions">
+              <a class="button button-sm button-secondary" th:href="@{/(tab='queue', repo=${r})}">View in Queue</a>
+              <form th:action="@{/sync}" method="post">
+                <input type="hidden" name="name" th:value="${r}">
+                <button type="submit" class="button button-sm button-ghost">Re-sync</button>
+              </form>
+              <form th:action="@{/repositories/remove}" method="post">
+                <input type="hidden" name="name" th:value="${r}">
+                <button type="submit" class="button button-sm button-danger">Remove</button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <!-- Accessible GitHub Repositories (If token provided) -->
+        <div th:if="${!accessibleRepos.isEmpty()}">
+          <h3 class="subsection-title">Your Accessible GitHub Repositories (1-Click Sync)</h3>
+          <div class="repo-grid">
+            <div class="repo-card github-detected" th:each="gr : ${accessibleRepos}">
+              <div class="repo-card-top">
+                <span class="repo-folder-icon" th:text="${gr.isPrivate ? '🔒' : '🌐'}">🌐</span>
+                <div>
+                  <strong class="repo-full-name" th:text="${gr.fullName}">owner/repo</strong>
+                  <p class="repo-desc" th:text="${gr.description}">Description</p>
+                </div>
+              </div>
+              <div class="repo-card-meta">
+                <span th:text="${gr.openIssuesCount + ' open issues'}">0 open issues</span>
+                <span th:text="${'Default: ' + gr.defaultBranch}">main</span>
+              </div>
+              <div class="repo-card-actions">
+                <form th:action="@{/sync}" method="post">
+                  <input type="hidden" name="name" th:value="${gr.fullName}">
+                  <button type="submit" class="button button-sm button-primary">Sync to DevPulse</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============================================== -->
+    <!-- TAB 3: INSIGHTS & SCORING ENGINE               -->
+    <!-- ============================================== -->
+    <div th:if="${currentTab == 'insights'}">
+      <section class="section-card">
+        <div class="section-card-header">
+          <div>
+            <h2>Scoring Model & Mathematical Heuristics</h2>
+            <p>DevPulse uses an explainable additive priority function bounded between 0 and 100.</p>
+          </div>
+          <span class="badge-neutral">Model: weighted-v1</span>
+        </div>
+
+        <div class="formula-box">
+          <code>Priority Score = min(100, CI_Failure[0..30] + Task_Age[0..25] + Commit_Activity[0..20] + Review_Waiting[0..15] + Critical_Severity[0..10])</code>
+        </div>
+
+        <table class="data-table">
+          <thead>
+          <tr>
+            <th>Signal Factor</th>
+            <th>Weight / Max</th>
+            <th>Evaluation Rule</th>
+            <th>Heuristic Purpose</th>
+          </tr>
+          </thead>
+          <tbody>
+          <tr>
+            <td><strong class="text-danger">CI / Build Failure</strong></td>
+            <td><strong>+30 pts</strong></td>
+            <td>Latest commit on branch or main has a failing GitHub Actions run</td>
+            <td>Broken pipelines block deployment and halt peer progress.</td>
+          </tr>
+          <tr>
+            <td><strong class="text-warning">Task Age</strong></td>
+            <td><strong>+25 pts</strong></td>
+            <td>5 points per elapsed calendar day since creation (max 5 days)</td>
+            <td>Prevents backlog stagnation and technical debt starvation.</td>
+          </tr>
+          <tr>
+            <td><strong class="text-info">Recent Activity</strong></td>
+            <td><strong>+20 pts</strong></td>
+            <td>1 point per commit pushed to repository within the last 7 days</td>
+            <td>Prioritizes fast-moving active initiatives with high velocity.</td>
+          </tr>
+          <tr>
+            <td><strong class="text-purple">Review Waiting</strong></td>
+            <td><strong>+15 pts</strong></td>
+            <td>Pull request has pending reviewer or team review requested</td>
+            <td>Eliminates code review bottlenecks that block merges.</td>
+          </tr>
+          <tr>
+            <td><strong class="text-coral">Critical Severity</strong></td>
+            <td><strong>+10 pts</strong></td>
+            <td>Labels matching <code>critical</code>, <code>p0</code>, or <code>priority:critical</code></td>
+            <td>Boosts urgent blocker bugs and production vulnerabilities.</td>
+          </tr>
+          </tbody>
+        </table>
+
+        <h3 class="subsection-title">Academic Java Architecture Mapping</h3>
+        <table class="data-table">
+          <thead>
+          <tr>
+            <th>Core Java Concept</th>
+            <th>DevPulse Implementation</th>
+          </tr>
+          </thead>
+          <tbody>
+          <tr>
+            <td><strong>Encapsulation</strong></td>
+            <td>Immutable <code>Activity</code> record with constructor validation and URL sanity checks</td>
+          </tr>
+          <tr>
+            <td><strong>Abstraction & Polymorphism</strong></td>
+            <td><code>PriorityRule</code> interface evaluated over a dynamic collection of <code>BoundedRule</code> implementations</td>
+          </tr>
+          <tr>
+            <td><strong>Virtual Threads & Concurrency</strong></td>
+            <td>Java 21 Virtual Threads handling parallel GitHub REST requests and non-blocking background synchronization</td>
+          </tr>
+          <tr>
+            <td><strong>ACID JDBC Persistence</strong></td>
+            <td><code>SnapshotRepository</code> with parameterized queries and transactional atomic state updates</td>
+          </tr>
+          <tr>
+            <td><strong>Desktop Companion</strong></td>
+            <td>JavaFX 21 desktop client communicating with the backend recommendation engine over REST</td>
+          </tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
+
+    <!-- ============================================== -->
+    <!-- TAB 4: HANDLED & SNOOZED ARCHIVE               -->
+    <!-- ============================================== -->
+    <div th:if="${currentTab == 'archive'}">
+      <section class="section-card">
+        <div class="section-card-header">
+          <div>
+            <h2>Handled & Snoozed Tasks</h2>
+            <p>Tasks you have marked as handled or snoozed for 24 hours. You can restore them to your active queue at any time.</p>
+          </div>
+          <span class="badge-neutral" th:text="${handledCount + ' in archive'}">0</span>
+        </div>
+
+        <div class="empty-state" th:if="${handledList.isEmpty()}">
+          <div class="empty-icon">📂</div>
+          <h3>No Handled Tasks Yet</h3>
+          <p>When you complete a task or snooze it, it will appear here so your primary queue stays laser-focused.</p>
+        </div>
+
+        <div class="archive-list" th:if="${!handledList.isEmpty()}">
+          <div class="archive-item" th:each="item : ${handledList}">
+            <div class="archive-details">
+              <span class="repo-pill" th:text="${item.activity.repository}">owner/repo</span>
+              <strong class="archive-title" th:text="${item.activity.title}">Task Title</strong>
+              <span class="badge-neutral" th:text="${item.priority + ' (' + item.score + ' pts)'}">High (82 pts)</span>
+            </div>
+            <form th:action="@{/task/action}" method="post">
+              <input type="hidden" name="id" th:value="${item.activity.id}">
+              <input type="hidden" name="action" value="restore">
+              <button type="submit" class="button button-sm button-secondary">Restore to Queue</button>
+            </form>
+          </div>
+        </div>
+      </section>
+    </div>
+
+  </main>
+</div>
+
+</body>
+</html>
