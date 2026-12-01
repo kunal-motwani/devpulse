@@ -90,3 +90,6 @@ devpulse/
 ├── start-desktop.cmd / .ps1           # 1-click desktop launcher
 └── verify-all.ps1                     # Complete test & compile verification
 ```
+
+hi
+
