@@ -15,3 +15,14 @@ CREATE TABLE IF NOT EXISTS devpulse_task_state (
     updated_at VARCHAR(40) NOT NULL,
     PRIMARY KEY (owner_id, task_id)
 );
+
+CREATE TABLE IF NOT EXISTS devpulse_sync_event (
+    id VARCHAR(64) PRIMARY KEY,
+    source VARCHAR(30) NOT NULL,
+    event_type VARCHAR(50) NOT NULL,
+    repository VARCHAR(200) NOT NULL,
+    status VARCHAR(20) NOT NULL,
+    item_count INT NOT NULL,
+    message VARCHAR(500) NOT NULL,
+    created_at VARCHAR(40) NOT NULL
+);

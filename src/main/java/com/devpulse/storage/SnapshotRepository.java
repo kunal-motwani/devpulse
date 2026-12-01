@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -113,6 +114,59 @@ public class SnapshotRepository {
         return Map.copyOf(map);
     }
 
+    public List<TrackedTarget> listAllTrackedTargets() {
+        return jdbc.query(
+                "SELECT owner_id, repository, synced_at FROM activity_snapshot ORDER BY synced_at ASC",
+                (rs, rowNum) -> new TrackedTarget(
+                        rs.getString("owner_id"),
+                        rs.getString("repository"),
+                        rs.getString("synced_at")
+                )
+        );
+    }
+
+    public List<String> findOwnersByRepository(String repository) {
+        return jdbc.queryForList(
+                "SELECT owner_id FROM activity_snapshot WHERE LOWER(repository) = LOWER(?)",
+                String.class,
+                repository
+        );
+    }
+
+    @Transactional
+    public void recordSyncEvent(String source, String eventType, String repository, String status, int itemCount, String message) {
+        String safeMessage = (message == null) ? "" : (message.length() > 490 ? message.substring(0, 490) + "..." : message);
+        jdbc.update(
+                "INSERT INTO devpulse_sync_event (id, source, event_type, repository, status, item_count, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                UUID.randomUUID().toString(),
+                source,
+                eventType,
+                repository,
+                status,
+                itemCount,
+                safeMessage,
+                Instant.now().toString()
+        );
+    }
+
+    public List<SyncEventRecord> listRecentSyncEvents(int limit) {
+        int safeLimit = Math.clamp(limit, 1, 100);
+        return jdbc.query(
+                "SELECT id, source, event_type, repository, status, item_count, message, created_at FROM devpulse_sync_event ORDER BY created_at DESC LIMIT ?",
+                (rs, rowNum) -> new SyncEventRecord(
+                        rs.getString("id"),
+                        rs.getString("source"),
+                        rs.getString("event_type"),
+                        rs.getString("repository"),
+                        rs.getString("status"),
+                        rs.getInt("item_count"),
+                        rs.getString("message"),
+                        rs.getString("created_at")
+                ),
+                safeLimit
+        );
+    }
+
     public record TaskStateRecord(String taskId, String status, Instant expiresAt, Instant updatedAt) {
         public boolean isDone() {
             return "done".equalsIgnoreCase(status);
@@ -121,5 +175,20 @@ public class SnapshotRepository {
         public boolean isSnoozed(Instant now) {
             return "snoozed".equalsIgnoreCase(status) && expiresAt != null && expiresAt.isAfter(now);
         }
+    }
+
+    public record TrackedTarget(String ownerId, String repository, String syncedAt) {
+    }
+
+    public record SyncEventRecord(
+            String id,
+            String source,
+            String eventType,
+            String repository,
+            String status,
+            int itemCount,
+            String message,
+            String createdAt
+    ) {
     }
 }

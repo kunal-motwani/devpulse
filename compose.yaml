@@ -30,6 +30,8 @@ services:
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:-devpulse_secure_pass_2026}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      DEVPULSE_AUTOSYNC_INTERVAL_MS: ${DEVPULSE_AUTOSYNC_INTERVAL_MS:-900000}
     depends_on:
       database:
         condition: service_healthy

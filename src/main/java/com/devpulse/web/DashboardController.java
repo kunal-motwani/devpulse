@@ -4,6 +4,7 @@ import com.devpulse.domain.Activity;
 import com.devpulse.github.GitHubClient;
 import com.devpulse.scoring.RecommendationEngine;
 import com.devpulse.storage.SnapshotRepository;
+import com.devpulse.sync.SyncService;
 import jakarta.servlet.http.HttpSession;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -12,9 +13,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpHeaders;
@@ -40,18 +43,24 @@ public class DashboardController {
     private final RecommendationEngine engine;
     private final SnapshotRepository repository;
     private final GitHubClient github;
+    private final SyncService syncService;
     private final boolean oauthEnabled;
+    private final boolean webhookSecretConfigured;
     private final ObjectProvider<OAuth2AuthorizedClientService> clientServiceProvider;
 
     public DashboardController(RecommendationEngine engine,
                                SnapshotRepository repository,
                                GitHubClient github,
+                               SyncService syncService,
                                Environment environment,
-                               ObjectProvider<OAuth2AuthorizedClientService> clientServiceProvider) {
+                               ObjectProvider<OAuth2AuthorizedClientService> clientServiceProvider,
+                               @Value("${devpulse.webhook.secret:}") String webhookSecret) {
         this.engine = engine;
         this.repository = repository;
         this.github = github;
+        this.syncService = syncService;
         this.oauthEnabled = environment.acceptsProfiles(Profiles.of("github"));
+        this.webhookSecretConfigured = webhookSecret != null && !webhookSecret.isBlank();
         this.clientServiceProvider = clientServiceProvider;
     }
 
@@ -70,6 +79,9 @@ public class DashboardController {
             String avatar = oauthUser.getAttribute("avatar_url") != null ? oauthUser.getAttribute("avatar_url").toString() : "";
             String name = oauthUser.getAttribute("name") != null ? oauthUser.getAttribute("name").toString() : login;
             String owner = "github:" + (oauthUser.getAttribute("id") != null ? oauthUser.getAttribute("id").toString() : login);
+            if (token != null) {
+                syncService.registerOwnerToken(owner, token);
+            }
             return new UserSession(owner, login, name, avatar, token, "OAuth2 App", true);
         }
 
@@ -212,6 +224,13 @@ public class DashboardController {
         model.addAttribute("selectedPriority", priority);
         model.addAttribute("currentTab", tab);
         model.addAttribute("oauthEnabled", oauthEnabled);
+        model.addAttribute("autoSyncEnabled", syncService.isAutoSyncEnabled());
+        model.addAttribute("autoSyncIntervalMin", Math.max(1L, syncService.getIntervalMs() / 60_000L));
+        model.addAttribute("lastAutoSyncAt", syncService.getLastAutoSyncAt() != null ? syncService.getLastAutoSyncAt().toString() : "Pending");
+        model.addAttribute("lastAutoSyncSummary", syncService.getLastAutoSyncSummary());
+        model.addAttribute("webhookSecretConfigured", webhookSecretConfigured);
+        model.addAttribute("totalWebhookDeliveries", syncService.getTotalWebhookDeliveries());
+        model.addAttribute("syncEvents", syncService.getRecentEvents(20));
 
         return "dashboard";
     }
@@ -241,6 +260,7 @@ public class DashboardController {
             GitHubClient.GitHubUser user = github.getUser(token);
             session.setAttribute(SESSION_TOKEN, token);
             session.setAttribute(SESSION_USER, user);
+            syncService.registerOwnerToken("pat:" + user.login(), token);
             LOG.info("User {} connected via Personal Access Token ({} remaining API requests)", user.login(), user.remainingRateLimit());
             redirect.addFlashAttribute("notice", "Connected as " + user.login() + "! Ready to sync your repositories.");
         } catch (Exception ex) {
@@ -251,7 +271,9 @@ public class DashboardController {
     }
 
     @PostMapping("/disconnect")
-    public String disconnect(HttpSession session, RedirectAttributes redirect) {
+    public String disconnect(@AuthenticationPrincipal OAuth2User oauthUser, HttpSession session, RedirectAttributes redirect) {
+        UserSession current = resolveSession(oauthUser, session);
+        syncService.removeOwnerToken(current.ownerId());
         if (session != null) {
             session.invalidate();
         }
@@ -282,8 +304,7 @@ public class DashboardController {
         }
 
         try {
-            GitHubClient.Snapshot snapshot = github.fetch(name, token);
-            repository.replace(userSession.ownerId(), name, snapshot.activities(), snapshot.incomplete());
+            GitHubClient.Snapshot snapshot = syncService.syncRepository(userSession.ownerId(), name, token, "MANUAL", "manual_sync");
             LOG.info("Synced repository {} for owner {} ({} items)", name, userSession.ownerId(), snapshot.activities().size());
 
             if (snapshot.activities().isEmpty()) {
@@ -300,6 +321,41 @@ public class DashboardController {
         }
 
         return "redirect:/?repo=" + name;
+    }
+
+    @PostMapping("/automation/toggle")
+    public String toggleAutoSync(RedirectAttributes redirect) {
+        boolean nextState = !syncService.isAutoSyncEnabled();
+        syncService.setAutoSyncEnabled(nextState);
+        redirect.addFlashAttribute("notice", "Scheduled background auto-sync " + (nextState ? "enabled." : "paused."));
+        return "redirect:/?tab=automation";
+    }
+
+    @PostMapping("/automation/sync-all")
+    public String syncAllNow(RedirectAttributes redirect) {
+        int refreshed = syncService.syncAllTracked("AUTO_SYNC", "manual_trigger");
+        if (refreshed == 0) {
+            redirect.addFlashAttribute("notice", "No tracked repositories in database yet. Sync a repository first.");
+        } else {
+            redirect.addFlashAttribute("notice", "Background Virtual Thread sync completed: refreshed " + refreshed + " repository snapshot(s).");
+        }
+        return "redirect:/?tab=automation";
+    }
+
+    @PostMapping("/automation/simulate-webhook")
+    public String simulateWebhook(@RequestParam("repoName") String rawRepoName,
+                                  @RequestParam(value = "eventType", defaultValue = "workflow_run") String eventType,
+                                  RedirectAttributes redirect) {
+        String name = GitHubClient.normalizeRepositoryName(rawRepoName);
+        if (name.isBlank() || !name.matches("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")) {
+            redirect.addFlashAttribute("error", "Enter a valid repository as 'owner/repo' to test webhook delivery.");
+            return "redirect:/?tab=automation";
+        }
+        String deliveryId = "sim-" + UUID.randomUUID().toString().substring(0, 8);
+        List<String> owners = syncService.handleWebhookEvent(eventType, name, deliveryId, false);
+        redirect.addFlashAttribute("notice", "Processed GitHub webhook (" + eventType + ") for " + name
+                + " [delivery=" + deliveryId + "] across " + owners.size() + " workspace(s).");
+        return "redirect:/?tab=automation";
     }
 
     @PostMapping("/repositories/remove")

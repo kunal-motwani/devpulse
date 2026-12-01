@@ -1552,6 +1552,116 @@ button, input, select, textarea {
   color: var(--text-muted);
 }
 
+/* AUTOMATION & WEBHOOKS TAB */
+.automation-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+
+.kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  font-size: 0.78rem;
+}
+
+.kv-key {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.kv-val {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: #cbd5e1;
+}
+
+.kv-val-text {
+  font-size: 0.78rem;
+  color: var(--text-main);
+}
+
+.link-mono {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: #60a5fa;
+}
+.link-mono:hover {
+  text-decoration: underline;
+}
+
+.automation-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.simulate-box {
+  background: var(--bg-input);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.simulate-label {
+  font-family: var(--font-mono);
+  font-size: 0.70rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.simulate-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.simulate-form input {
+  flex-grow: 1;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  padding: 6px 10px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-main);
+}
+
+.simulate-form select {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  padding: 6px 10px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.text-dim-cell {
+  color: var(--text-dim);
+  max-width: 320px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* RESPONSIVE BREAKPOINTS */
 @media (max-width: 1024px) {
   .app-layout {
@@ -1568,5 +1678,8 @@ button, input, select, textarea {
   }
   .telemetry-grid {
     grid-template-columns: 1fr 1fr;
+  }
+  .automation-grid {
+    grid-template-columns: 1fr;
   }
 }

@@ -80,6 +80,15 @@
         <span class="nav-label">Handled & Snoozed</span>
         <span class="nav-badge muted" th:text="${handledCount}">0</span>
       </a>
+      <a th:href="@{/(tab='automation')}" th:classappend="${currentTab == 'automation' ? 'active' : ''}">
+        <span class="nav-icon">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M8 2.5a5.487 5.487 0 00-4.131 1.869l1.204 1.204A.25.25 0 014.896 6H1.25A.25.25 0 011 5.75V2.104a.25.25 0 01.427-.177l1.38 1.38A7.001 7.001 0 0114.95 7.16a.75.75 0 11-1.49.178A5.501 5.501 0 008 2.5zM1.705 8.005a.75.75 0 01.834.656 5.501 5.501 0 009.592 2.97l-1.204-1.204a.25.25 0 01.177-.427h3.646a.25.25 0 01.25.25v3.646a.25.25 0 01-.427.177l-1.38-1.38A7.001 7.001 0 011.05 8.84a.75.75 0 01.656-.834z"/>
+          </svg>
+        </span>
+        <span class="nav-label">Auto-Sync & Webhooks</span>
+        <span class="nav-badge" th:classappend="${autoSyncEnabled ? '' : 'muted'}" th:text="${autoSyncEnabled ? 'ON' : 'OFF'}">ON</span>
+      </a>
       <a href="/api/recommendations" target="_blank" class="nav-secondary">
         <span class="nav-icon">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
@@ -110,9 +119,14 @@
         <strong th:if="${currentTab == 'repos'}">Repositories Hub</strong>
         <strong th:if="${currentTab == 'insights'}">Mathematical Heuristics</strong>
         <strong th:if="${currentTab == 'archive'}">Handled & Snoozed Archive</strong>
+        <strong th:if="${currentTab == 'automation'}">Background Auto-Sync & Webhooks</strong>
       </div>
 
       <div class="topbar-actions">
+        <a class="status-indicator" th:href="@{/(tab='automation')}" title="View Background Auto-Sync & Webhooks">
+          <span class="status-dot" th:classappend="${autoSyncEnabled ? 'active' : 'demo'}"></span>
+          <span th:text="${autoSyncEnabled ? 'Auto-Sync: ' + autoSyncIntervalMin + 'm' : 'Auto-Sync: Paused'}">Auto-Sync: 15m</span>
+        </a>
         <div class="status-indicator" th:if="${userSession.isDemo()}">
           <span class="status-dot demo"></span>
           <span>Sample Workspace</span>
@@ -668,6 +682,144 @@
             </form>
           </div>
         </div>
+      </section>
+    </div>
+
+    <!-- ============================================== -->
+    <!-- TAB 5: BACKGROUND AUTO-SYNC & WEBHOOKS         -->
+    <!-- ============================================== -->
+    <div th:if="${currentTab == 'automation'}">
+      <div class="automation-grid">
+        <!-- Scheduled Background Auto-Sync Card -->
+        <section class="section-card">
+          <div class="section-card-header">
+            <div>
+              <h2>Scheduled Background Auto-Sync</h2>
+              <p>Periodically refreshes all tracked repositories concurrently using Java 21 Virtual Threads.</p>
+            </div>
+            <span class="urgency-tier" th:classappend="${autoSyncEnabled ? 'tier-normal' : 'tier-elevated'}"
+                  th:text="${autoSyncEnabled ? 'ACTIVE' : 'PAUSED'}">ACTIVE</span>
+          </div>
+
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="kv-key">Polling Cadence</span>
+              <code class="kv-val" th:text="${'Every ' + autoSyncIntervalMin + ' min'}">Every 15 min</code>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Last Sync Cycle</span>
+              <code class="kv-val" th:text="${lastAutoSyncAt}">Pending</code>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Cycle Outcome</span>
+              <span class="kv-val-text" th:text="${lastAutoSyncSummary}">Awaiting first scheduled cycle</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Execution Model</span>
+              <code class="kv-val">Executors.newVirtualThreadPerTaskExecutor()</code>
+            </div>
+          </div>
+
+          <div class="automation-actions">
+            <form th:action="@{/automation/sync-all}" method="post">
+              <button type="submit" class="button button-sm button-primary">Run Sync All Now</button>
+            </form>
+            <form th:action="@{/automation/toggle}" method="post">
+              <button type="submit" class="button button-sm button-secondary"
+                      th:text="${autoSyncEnabled ? 'Pause Auto-Sync' : 'Resume Auto-Sync'}">Pause Auto-Sync</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- Real-Time GitHub Webhooks Card -->
+        <section class="section-card">
+          <div class="section-card-header">
+            <div>
+              <h2>Real-Time GitHub Webhooks</h2>
+              <p>Push-driven synchronization triggered instantly on repository events with HMAC-SHA256 validation.</p>
+            </div>
+            <span class="badge-neutral" th:text="${totalWebhookDeliveries + ' deliveries'}">0 deliveries</span>
+          </div>
+
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="kv-key">Receiver Endpoint</span>
+              <code class="kv-val">POST /api/webhooks/github</code>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Signature Guard</span>
+              <code class="kv-val" th:text="${webhookSecretConfigured ? 'HMAC-SHA256 Enforced (X-Hub-Signature-256)' : 'Dev Mode (Set GITHUB_WEBHOOK_SECRET to enforce)'}">Dev Mode</code>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Subscribed Events</span>
+              <code class="kv-val">ping · push · pull_request · issues · workflow_run</code>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Telemetry Endpoint</span>
+              <a href="/api/sync/status" target="_blank" class="link-mono">GET /api/sync/status ↗</a>
+            </div>
+          </div>
+
+          <div class="simulate-box">
+            <span class="simulate-label">Simulate Inbound GitHub Webhook Delivery</span>
+            <form th:action="@{/automation/simulate-webhook}" method="post" class="simulate-form">
+              <input type="text" name="repoName" th:value="${!userRepos.isEmpty() ? userRepos[0] : 'octocat/Hello-World'}"
+                     placeholder="owner/repo" required autocomplete="off">
+              <select name="eventType" class="select-dropdown">
+                <option value="workflow_run">workflow_run</option>
+                <option value="pull_request">pull_request</option>
+                <option value="issues">issues</option>
+                <option value="push">push</option>
+                <option value="ping">ping</option>
+              </select>
+              <button type="submit" class="button button-sm button-secondary">Fire Webhook</button>
+            </form>
+          </div>
+        </section>
+      </div>
+
+      <!-- Recent Sync & Webhook Delivery Audit Log -->
+      <section class="section-card" style="margin-top: 16px;">
+        <div class="section-card-header">
+          <div>
+            <h2>Sync & Webhook Delivery Audit Log</h2>
+            <p>Persistent history of manual syncs, scheduled background sweeps, and inbound GitHub webhook deliveries.</p>
+          </div>
+          <span class="badge-neutral" th:text="${syncEvents.size() + ' recent events'}">0 recent events</span>
+        </div>
+
+        <div class="empty-state" th:if="${syncEvents.isEmpty()}">
+          <p>No sync or webhook events recorded yet. Sync a repository or fire a test webhook above to inspect the live audit stream.</p>
+        </div>
+
+        <table class="data-table" th:if="${!syncEvents.isEmpty()}">
+          <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Source</th>
+            <th>Event</th>
+            <th>Repository</th>
+            <th>Status</th>
+            <th>Items</th>
+            <th>Details</th>
+          </tr>
+          </thead>
+          <tbody>
+          <tr th:each="ev : ${syncEvents}">
+            <td><code th:text="${#strings.length(ev.createdAt) > 19 ? #strings.substring(ev.createdAt, 0, 19) + 'Z' : ev.createdAt}">2026-12-01T00:00:00Z</code></td>
+            <td>
+              <span class="badge-kind" th:text="${ev.source}">WEBHOOK</span>
+            </td>
+            <td><code th:text="${ev.eventType}">workflow_run</code></td>
+            <td><span class="repo-token" th:text="${ev.repository}">owner/repo</span></td>
+            <td>
+              <span class="status-chip" th:classappend="${ev.status == 'OK' ? 'neutral' : 'danger'}" th:text="${ev.status}">OK</span>
+            </td>
+            <td><code th:text="${ev.itemCount}">0</code></td>
+            <td class="text-dim-cell" th:text="${ev.message}">Synced 12 items</td>
+          </tr>
+          </tbody>
+        </table>
       </section>
     </div>
 

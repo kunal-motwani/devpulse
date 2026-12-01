@@ -12,15 +12,21 @@ public class SecurityConfig {
     @Bean
     @Profile("!github")
     SecurityFilterChain demoSecurity(HttpSecurity http) throws Exception {
-        return http.authorizeHttpRequests(auth -> auth.anyRequest().permitAll()).build();
+        return http
+                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/webhooks/**"))
+                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+                .build();
     }
 
     @Bean
     @Profile("github")
     SecurityFilterChain githubSecurity(HttpSecurity http) throws Exception {
-        return http.authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/style.css", "/app.css", "/api/health", "/favicon.ico", "/error").permitAll()
+        return http
+                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/webhooks/**"))
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/style.css", "/app.css", "/api/health", "/api/webhooks/**", "/favicon.ico", "/error").permitAll()
                         .anyRequest().authenticated())
-                .oauth2Login(Customizer.withDefaults()).build();
+                .oauth2Login(Customizer.withDefaults())
+                .build();
     }
 }
